@@ -24,6 +24,8 @@ local opts = {
 }
 (require 'mp.options').read_options(opts)
 
+local utils = require("mp.utils")
+
 function split(input)
     local ret = {}
     for str in string.gmatch(input, "([^,]+)") do
@@ -303,7 +305,50 @@ function crop_video(x1, y1, x2, y2)
             name=(active_mode == "hard") and "crop" or "delogo",
             params= { x = tostring(x), y = tostring(y), w = tostring(w), h = tostring(h) }
         }
-        mp.set_property_native("vf", vf_table)
+        mp.set_property_native("file-local-options/vf", vf_table)
+
+        -- The code below is my addition
+
+        local confdir = mp.command_native({"expand-path", "~~state/"})
+
+        if confdir == "" then
+            msg.warn("--no-config is passed, filters will not saved")
+            return
+        end
+        local conf_path = utils.join_path(confdir, "iptv_delogo.json")
+
+        local config = {}
+        local f, err = io.open(conf_path, "r")
+        if not f then
+            msg.error("Failed to open for reading: " .. tostring(err))
+        else
+            config, err = utils.parse_json(f:read("*a"))
+            f:close()
+            if not config then
+                msg.error("Failed to parse the config: " .. tostring(err))
+                config = {}
+            end
+        end
+
+        local path = mp.get_property("path")
+        if not path then
+            msg.error("Failed to get the path of the currently playing file")
+            return
+        end
+        config[path] = vf_table
+
+        local formatted, err = utils.format_json(config)
+        if not formatted then
+            msg.error("Failed to format the config" .. tostring(err))
+            return
+        end
+        f, err = io.open(conf_path, "w")
+        if not f then
+            msg.error("Failed to open for writing: " .. tostring(err))
+            return
+        end
+        f:write(formatted)
+        f:close()
     end
 end
 
@@ -438,6 +483,9 @@ bindings_repeat[opts.right_fine]   = movement_func(opts.fine_movement, 0)
 bindings_repeat[opts.up_fine]      = movement_func(0, -opts.fine_movement)
 bindings_repeat[opts.down_fine]    = movement_func(0, opts.fine_movement)
 
-
 mp.add_key_binding(nil, "start-crop", start_crop)
 mp.add_key_binding(nil, "toggle-crop", toggle_crop)
+
+mp.add_forced_key_binding("d", nil, function ()
+    start_crop("delogo")
+end)
