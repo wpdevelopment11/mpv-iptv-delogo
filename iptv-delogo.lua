@@ -1,21 +1,21 @@
 local utils = require("mp.utils")
 local msg = require("mp.msg")
 
-local confdir = mp.command_native({"expand-path", "~~state/"})
+local statedir = mp.command_native({"expand-path", "~~state/"})
 
-if confdir == "" then
+if statedir == "" then
     msg.warn("--no-config is passed, filters will not be applied")
     return
 end
-local conf_path = utils.join_path(confdir, "iptv_delogo.json")
+local conf_path = utils.join_path(statedir, "iptv_delogo.json")
 local f, err = io.open(conf_path, "r")
 if not f then
     msg.error("Failed to open for reading: " .. tostring(err))
     return
 end
-local config, err = utils.parse_json(f:read("*a"))
+local delogo_by_path, err = utils.parse_json(f:read("*a"))
 f:close()
-if not config then
+if not delogo_by_path then
     msg.error("Failed to parse the config: " .. tostring(err))
     return
 end
@@ -27,12 +27,17 @@ local function apply_filters()
         return
     end
 
-    local filters = config[path]
+    local filters = delogo_by_path[path]
     if not filters then
-        msg.info("Filters are not found for the file: " .. path)
-    else
-        msg.info("Applying the following filters: " .. utils.format_json(filters))
-        mp.set_property_native("file-local-options/vf", filters)
+        msg.info("Delogo filters are not found for the file: " .. path)
+        return
     end
+
+    local vf_table = mp.get_property_native("vf")
+    for _, v in ipairs(filters) do
+        table.insert(vf_table, v)
+    end
+    msg.info("Applying the following filters: " .. utils.format_json(filters))
+    mp.set_property_native("file-local-options/vf", vf_table)
 end
 mp.add_hook("on_load", 50, apply_filters)

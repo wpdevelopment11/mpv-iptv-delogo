@@ -309,24 +309,24 @@ function crop_video(x1, y1, x2, y2)
 
         -- The code below is my addition
 
-        local confdir = mp.command_native({"expand-path", "~~state/"})
+        local statedir = mp.command_native({"expand-path", "~~state/"})
 
-        if confdir == "" then
+        if statedir == "" then
             msg.warn("--no-config is passed, filters will not saved")
             return
         end
-        local conf_path = utils.join_path(confdir, "iptv_delogo.json")
+        local conf_path = utils.join_path(statedir, "iptv_delogo.json")
 
-        local config = {}
+        local delogo_by_path = {}
         local f, err = io.open(conf_path, "r")
         if not f then
             msg.error("Failed to open for reading: " .. tostring(err))
         else
-            config, err = utils.parse_json(f:read("*a"))
+            delogo_by_path, err = utils.parse_json(f:read("*a"))
             f:close()
-            if not config then
+            if not delogo_by_path then
                 msg.error("Failed to parse the config: " .. tostring(err))
-                config = {}
+                delogo_by_path = {}
             end
         end
 
@@ -335,9 +335,10 @@ function crop_video(x1, y1, x2, y2)
             msg.error("Failed to get the path of the currently playing file")
             return
         end
-        config[path] = vf_table
+        delogo_by_path[path] = delogo_by_path[path] or {}
+        table.insert(delogo_by_path[path], vf_table[#vf_table])
 
-        local formatted, err = utils.format_json(config)
+        local formatted, err = utils.format_json(delogo_by_path)
         if not formatted then
             msg.error("Failed to format the config" .. tostring(err))
             return
