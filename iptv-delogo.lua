@@ -1,5 +1,5 @@
 local opts = {
-    mode = "hard", -- can be "hard" or "soft". If hard, apply a crop filter, if soft zoom + pan. Or a bonus "delogo" mode
+    mode = "delogo", -- can be "delogo" or "crop"
     video_area_only = false,
     draw_shade = true,
     shade_opacity = "77",
@@ -38,7 +38,7 @@ local msg = require 'mp.msg'
 opts.accept = split(opts.accept)
 opts.cancel = split(opts.cancel)
 function mode_ok(mode)
-    return mode == "soft" or mode == "hard" or mode == "delogo"
+    return mode == "crop" or mode == "delogo"
 end
 if not mode_ok(opts.mode) then
     msg.error("Invalid mode value: " .. opts.mode)
@@ -56,6 +56,15 @@ local crop_cursor = {
     x = 0,
     y = 0
 }
+
+local err_path = "Failed to get the path of the currently playing file"
+local conf_name = "iptv_delogo.json"
+local statedir = mp.command_native({"expand-path", "~~state/"})
+if statedir == "" then
+    msg.warn("--no-config is passed, filters will not be applied")
+    return
+end
+local conf_path = utils.join_path(statedir, conf_name)
 
 function redraw()
     needs_drawing = true
@@ -269,88 +278,44 @@ function draw_crop_zone()
 end
 
 function crop_video(x1, y1, x2, y2)
-    if active_mode == "soft" then
-        local w = x2 - x1
-        local h = y2 - y1
-        local dim = mp.get_property_native("osd-dimensions")
-        if not dim then return end
-
-        local zoom = mp.get_property_number("video-zoom")
-        local newZoom1 = math.log(dim.h * (2 ^ zoom) / (dim.h - dim.mt - dim.mb) / h) / math.log(2)
-        local newZoom2 = math.log(dim.w * (2 ^ zoom) / (dim.w - dim.ml - dim.mr) / w) / math.log(2)
-        mp.set_property("video-zoom", math.min(newZoom1, newZoom2))
-        mp.set_property("video-pan-x", 0.5 - (x1 + w / 2))
-        mp.set_property("video-pan-y", 0.5 - (y1 + h / 2))
-    elseif active_mode == "hard" or active_mode == "delogo" then
-        x1 = clamp(0, x1, 1)
-        y1 = clamp(0, y1, 1)
-        x2 = clamp(0, x2, 1)
-        y2 = clamp(0, y2, 1)
-        local vop = mp.get_property_native("video-out-params")
-        local vf_table = mp.get_property_native("vf")
-        local x = math.floor(x1 * vop.w + 0.5)
-        local y = math.floor(y1 * vop.h + 0.5)
-        local w = math.floor((x2 - x1) * vop.w + 0.5)
-        local h = math.floor((y2 - y1) * vop.h + 0.5)
-        if active_mode == "delogo" then
-            -- delogo is a little special and needs some padding to function
-            w = math.min(vop.w - 1, w)
-            h = math.min(vop.h - 1, h)
-            x = math.max(1, x)
-            y = math.max(1, y)
-            if x + w == vop.w then w = w - 1 end
-            if y + h == vop.h then h = h - 1 end
-        end
-        vf_table[#vf_table + 1] = {
-            name=(active_mode == "hard") and "crop" or "delogo",
-            params= { x = tostring(x), y = tostring(y), w = tostring(w), h = tostring(h) }
-        }
-        mp.set_property_native("file-local-options/vf", vf_table)
-
-        -- The code below is my addition
-
-        local statedir = mp.command_native({"expand-path", "~~state/"})
-
-        if statedir == "" then
-            msg.warn("--no-config is passed, filters will not saved")
-            return
-        end
-        local conf_path = utils.join_path(statedir, "iptv_delogo.json")
-
-        local delogo_by_path = {}
-        local f, err = io.open(conf_path, "r")
-        if not f then
-            msg.error("Failed to open for reading: " .. tostring(err))
-        else
-            delogo_by_path, err = utils.parse_json(f:read("*a"))
-            f:close()
-            if not delogo_by_path then
-                msg.error("Failed to parse the config: " .. tostring(err))
-                delogo_by_path = {}
-            end
-        end
-
-        local path = mp.get_property("path")
-        if not path then
-            msg.error("Failed to get the path of the currently playing file")
-            return
-        end
-        delogo_by_path[path] = delogo_by_path[path] or {}
-        table.insert(delogo_by_path[path], vf_table[#vf_table])
-
-        local formatted, err = utils.format_json(delogo_by_path)
-        if not formatted then
-            msg.error("Failed to format the config" .. tostring(err))
-            return
-        end
-        f, err = io.open(conf_path, "w")
-        if not f then
-            msg.error("Failed to open for writing: " .. tostring(err))
-            return
-        end
-        f:write(formatted)
-        f:close()
+    x1 = clamp(0, x1, 1)
+    y1 = clamp(0, y1, 1)
+    x2 = clamp(0, x2, 1)
+    y2 = clamp(0, y2, 1)
+    local vop = mp.get_property_native("video-out-params")
+    local vf_table = mp.get_property_native("vf")
+    local x = math.floor(x1 * vop.w + 0.5)
+    local y = math.floor(y1 * vop.h + 0.5)
+    local w = math.floor((x2 - x1) * vop.w + 0.5)
+    local h = math.floor((y2 - y1) * vop.h + 0.5)
+    if active_mode == "delogo" then
+        -- delogo is a little special and needs some padding to function
+        w = math.min(vop.w - 1, w)
+        h = math.min(vop.h - 1, h)
+        x = math.max(1, x)
+        y = math.max(1, y)
+        if x + w == vop.w then w = w - 1 end
+        if y + h == vop.h then h = h - 1 end
     end
+    vf_table[#vf_table + 1] = {
+        name=active_mode,
+        params= { x = tostring(x), y = tostring(y), w = tostring(w), h = tostring(h) }
+    }
+
+    -- The code below is my addition
+
+    msg.info("Applying the following filter: " .. utils.format_json(vf_table[#vf_table]))
+    mp.set_property_native("file-local-options/vf", vf_table)
+
+    local path = mp.get_property("path")
+    if not path then
+        msg.error(err_path)
+        return
+    end
+    local filters_by_path = read_filters()
+    filters_by_path[path] = filters_by_path[path] or {}
+    table.insert(filters_by_path[path], vf_table[#vf_table])
+    write_filters(filters_by_path)
 end
 
 function update_crop_zone_state()
@@ -405,12 +370,10 @@ function start_crop(mode)
         return
     end
     local mode_maybe = mode or opts.mode
-    if mode_maybe ~= 'soft' then
-        local hwdec = mp.get_property("hwdec-current")
-        if hwdec and hwdec ~= "no" and not string.find(hwdec, "-copy$") then
-            msg.error("Cannot crop with hardware decoding active (see manual)")
-            return
-        end
+    local hwdec = mp.get_property("hwdec-current")
+    if hwdec and hwdec ~= "no" and not string.find(hwdec, "-copy$") then
+        msg.error("Cannot crop with hardware decoding active (see manual)")
+        return
     end
     active = true
     active_mode = mode_maybe
@@ -429,32 +392,93 @@ function start_crop(mode)
     mp.observe_property("osd-dimensions", nil, redraw)
 end
 
-function toggle_crop(mode)
-    if mode and not mode_ok(mode) then
-        msg.error("Invalid mode value: " .. mode)
-    end
-    local toggle_mode = mode or opts.mode
-    if toggle_mode == "soft" then return end -- can't toggle soft mode
-
-    local remove_filter = function()
-        local to_remove = (toggle_mode == "hard") and "crop" or "delogo"
-        local vf_table = mp.get_property_native("vf")
-        if #vf_table > 0 then
-            for i = #vf_table, 1, -1 do
-                if vf_table[i].name == to_remove then
-                    for j = i, #vf_table-1 do
-                        vf_table[j] = vf_table[j+1]
-                    end
-                    vf_table[#vf_table] = nil
-                    mp.set_property_native("vf", vf_table)
-                    return true
-                end
+function remove_latest(mode)
+    function remove(filters)
+        local removed = nil
+        for i = #filters, 1, -1 do
+            if filters[i].name == mode then
+                removed = table.remove(filters, i)
+                break
             end
         end
-        return false
+        return removed, filters
     end
-    if not remove_filter() then
-        start_crop(mode)
+    if mode and not mode_ok(mode) then
+        msg.error("Invalid mode value: " .. mode)
+        return
+    end
+    mode = mode or opts.mode
+    local removed, result = remove(mp.get_property_native("vf"))
+    if removed then
+        msg.info("Removed filter: " .. utils.format_json(removed))
+        mp.set_property_native("file-local-options/vf", result)
+        local path = mp.get_property("path")
+        if not path then
+            msg.error(err_path)
+            return
+        end
+        local filters_by_path = read_filters()
+        removed, result = remove(filters_by_path[path] or {})
+        if removed then
+            filters_by_path[path] = result
+            write_filters(filters_by_path)
+        end
+    end
+end
+
+function read_filters()
+    local f, err = io.open(conf_path, "r")
+    if not f then
+        msg.warn("Failed to open for reading: " .. err)
+        return {}
+    end
+
+    local content = f:read("*a")
+    f:close()
+    local filters_by_path = utils.parse_json(content)
+    return filters_by_path or {}
+end
+
+function write_filters(filters_by_path)
+    -- If filters_by_path is empty it can be encoded as [] or {} in JSON,
+    -- but we don't care here really.
+    local formatted, err = utils.format_json(filters_by_path)
+    if not formatted then
+        msg.error("Failed to format the config" .. err)
+        return
+    end
+    local temp = conf_path .. ".tmp"
+    local f, err = io.open(temp, "w")
+    if not f then
+        msg.error("Failed to open temp file for writing: " .. err)
+        return
+    end
+    f:write(formatted)
+    f:close()
+    local success, err = os.rename(temp, conf_path)
+    if not success then
+        msg.error("Failed to save changes: " .. err)
+        return
+    end
+    return true
+end
+
+function apply_filters()
+    local path = mp.get_property("path")
+    if not path then
+        msg.error(err_path)
+        return
+    end
+
+    local filters = read_filters()[path] or {}
+
+    if #filters > 0 then
+        local vf_table = mp.get_property_native("vf")
+        for _, v in ipairs(filters) do
+            table.insert(vf_table, v)
+            msg.info("Applying the following filter: " .. utils.format_json(v))
+        end
+        mp.set_property_native("file-local-options/vf", vf_table)
     end
 end
 
@@ -485,8 +509,6 @@ bindings_repeat[opts.up_fine]      = movement_func(0, -opts.fine_movement)
 bindings_repeat[opts.down_fine]    = movement_func(0, opts.fine_movement)
 
 mp.add_key_binding(nil, "start-crop", start_crop)
-mp.add_key_binding(nil, "toggle-crop", toggle_crop)
+mp.add_key_binding(nil, "remove-latest", remove_latest)
 
-mp.add_forced_key_binding("d", nil, function ()
-    start_crop("delogo")
-end)
+mp.add_hook("on_load", 50, apply_filters)
